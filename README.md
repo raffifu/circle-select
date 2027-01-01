@@ -1,3 +1,38 @@
 # Circle Select
 
-On-device Circle to Search style app for Android. The first version is in review.
+An Android app in the spirit of Circle to Search that works on any phone, de-Googled ones included. Open it over any screen, then:
+
+1. **Select text:** long-press a word and drag, tap a word, or scribble along a line. Copy, select all, share or web search.
+2. **Copy an image:** circle anything, then Copy image puts exactly the framed area on the clipboard as a PNG.
+3. **Remove the background:** circle it (or just tap the object), then Remove background and Copy cutout gives a transparent PNG.
+
+Everything runs on the phone. The only network use is the one-time model downloads; Web search, when you tap it, opens your browser with the selected text.
+
+## Opening it
+
+- **Quick Settings tile** or the **accessibility button**, once the Circle Select accessibility service is on. The service only takes a screenshot when you ask; it reads no window content.
+- **Hold the power or home button**, with Circle Select as the default digital assistant ("Use screenshot" on).
+
+## How it works
+
+| Step | What runs |
+| --- | --- |
+| Capture | `AccessibilityService.takeScreenshot`, or the assistant session's screenshot |
+| Text | PP-OCRv4 detection + recognition (ONNX Runtime, CPU). Words get their own boxes from the recognizer's time steps |
+| Cutout | MobileSAM: the circled area (plus a margin) is encoded at 1024 px and the frame is the box prompt; a tap is a point prompt on the whole screen. The mask is cleaned (specks, holes), upscaled with the logits and softened by a pixel |
+| Clipboard | PNG in the app cache, shared through a FileProvider |
+
+The engine is the plain-JVM `:core` module, so it is unit-tested on a desktop JVM; CI also runs the real models on synthetic screenshots. The Android app is `:app` (Kotlin, Jetpack Compose).
+
+## Models
+
+Downloaded on first use into app storage and checked by size and SHA-256:
+
+- **Text recognition**, about 15 MB: PP-OCRv4 (PaddleOCR, Apache-2.0) as ONNX from the RapidOCR 1.4.4 wheel on PyPI (Apache-2.0).
+- **Background removal**, about 45 MB: MobileSAM (Apache-2.0) as ONNX from huggingface.co/Acly/MobileSAM (MIT).
+
+## Building
+
+CI builds a debug APK and a release APK signed with the debug key (artifact `circle-select-apk`). Locally: `./gradlew :app:assembleDebug`. Engine tests with the real models: `MODELS_DIR=/some/folder ./gradlew :core:test`.
+
+Android 11 (API 30) or newer.

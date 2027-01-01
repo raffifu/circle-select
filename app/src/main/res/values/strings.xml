@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#A8C7FA</color>
+
+    <string name="app_name">Circle Select</string>
+    <string name="tile_label">Circle Select</string>
+    <string name="a11y_description">Lets Circle Select take a screenshot when you tap its Quick Settings tile or the accessibility button. It reads no screen content otherwise, and nothing leaves your phone.</string>
+
+    <!-- Setup -->
+    <string name="setup_title">Circle Select</string>
+    <string name="setup_subtitle">Select text, copy an image, or cut an object out of anything on your screen. It all runs on your phone.</string>
+    <string name="setup_open_title">Ways to open it</string>
+    <string name="setup_a11y_title">Accessibility service</string>
+    <string name="setup_a11y_on">On. Use the Quick Settings tile or the accessibility button.</string>
+    <string name="setup_a11y_off">Turn it on to open Circle Select from the Quick Settings tile or the accessibility button.</string>
+    <string name="setup_assist_title">Default digital assistant</string>
+    <string name="setup_assist_on">On. Hold the power or home button.</string>
+    <string name="setup_assist_off">Set it as your assistant to open it by holding the power or home button.</string>
+    <string name="setup_open_settings">Open settings</string>
+    <string name="setup_models_title">On-device models</string>
+    <string name="setup_models_note">Each is a one-time download. After that everything works offline.</string>
+    <string name="model_text_title">Text recognition</string>
+    <string name="model_text_desc">PP-OCRv4, about %1$d MB from PyPI</string>
+    <string name="model_cutout_title">Background removal</string>
+    <string name="model_cutout_desc">MobileSAM, about %1$d MB from Hugging Face</string>
+    <string name="model_ready">Ready</string>
+    <string name="model_download">Download</string>
+    <string name="model_downloading">Downloading %1$d of %2$d MB</string>
+    <string name="model_failed">The download didn\'t finish. Check your connection and try again.</string>
+    <string name="model_try_again">Try again</string>
+
+    <!-- Overlay -->
+    <string name="close">Close</string>
+    <string name="hint_ready">Circle or tap anything. Long-press to select text.</string>
+    <string name="hint_text_mode">Drag across the text you want</string>
+    <string name="select_text">Select text</string>
+    <string name="whole_screen">Whole screen</string>
+    <string name="copy">Copy</string>
+    <string name="copied">Copied</string>
+    <string name="select_all">Select all</string>
+    <string name="web_search">Web search</string>
+    <string name="share">Share</string>
+    <string name="save">Save</string>
+    <string name="more">More</string>
+    <string name="copy_image">Copy image</string>
+    <string name="remove_background">Remove background</string>
+    <string name="removing_background">Removing background…</string>
+    <string name="cancel">Cancel</string>
+    <string name="copy_cutout">Copy cutout</string>
+    <string name="show_original">Show original</string>
+    <string name="done">Done</string>
+    <string name="scanning_text">Reading text…</string>
+
+    <string name="snack_text_copied">Text copied</string>
+    <string name="snack_image_copied">Image copied</string>
+    <string name="snack_image_copied_sub">Paste it in any app</string>
+    <string name="snack_cutout_copied">Cutout copied</string>
+    <string name="snack_cutout_copied_sub">Transparent PNG, paste it in any app</string>
+    <string name="snack_saved">Saved to Pictures</string>
+    <string name="snack_save_failed">Couldn\'t save the image</string>
+    <string name="snack_copy_failed">Couldn\'t copy the image</string>
+
+    <string name="msg_no_text">No text found here. Circle an object instead.</string>
+    <string name="msg_text_models">Download text recognition to select text on screen.</string>
+    <string name="msg_blocked">This app blocks screen capture, so there\'s nothing to select here.</string>
+    <string name="msg_no_object">Couldn\'t find one object here. Copy the plain image, or circle it more tightly.</string>
+    <string name="msg_cutout_failed">Background removal couldn\'t run on this picture.</string>
+    <string name="msg_no_capture">Couldn\'t take a screenshot. Try again in a moment.</string>
+    <string name="msg_assist_screenshot">Turn on Use screenshot in your assistant settings, or open Circle Select from its tile.</string>
+
+    <string name="sheet_title">Download the cutout model?</string>
+    <string name="sheet_body">Removing backgrounds runs on your phone with MobileSAM. It needs a one-time download of about %1$d MB from Hugging Face. After that it works offline.</string>
+    <string name="sheet_text_title">Download text recognition?</string>
+    <string name="sheet_text_body">Selecting text runs on your phone with PP-OCRv4. It needs a one-time download of about %1$d MB from PyPI. After that it works offline.</string>
+    <string name="not_now">Not now</string>
+    <string name="download">Download</string>
+
+    <string name="share_text_chooser">Share text</string>
+    <string name="share_image_chooser">Share image</string>
+</resources>
