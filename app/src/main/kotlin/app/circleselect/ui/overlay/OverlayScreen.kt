@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -84,6 +85,7 @@ private sealed interface Grab {
 @Composable
 fun OverlayScreen(vm: OverlayViewModel, onClose: () -> Unit) {
     val shot = vm.screenshot
+    LaunchedEffect(vm.finished) { if (vm.finished) onClose() }
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val density = LocalDensity.current
         val viewW = constraints.maxWidth.toFloat()
