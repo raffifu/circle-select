@@ -2,6 +2,8 @@ package app.circleselect.ui.overlay
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -82,6 +84,8 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
     var sheet by mutableStateOf<Sheet?>(null); private set
     var copied by mutableStateOf<Copied?>(null); private set
     var blocked by mutableStateOf(false); private set
+    /** Set once an action is done (copied, shared, searched, saved): the overlay closes. */
+    var finished by mutableStateOf(false); private set
 
     private var sam: SamModel? = null
     private var cutJob: Job? = null
@@ -91,6 +95,7 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
 
     fun load(capture: Capture) {
         reset()
+        finished = false
         wholeScreen = null
         when (capture) {
             is Capture.Problem -> {
@@ -229,8 +234,8 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
     fun copyText() {
         val t = selectedText() ?: return
         ImageActions.copyText(app, t)
-        copied = Copied.TEXT
-        show(Note(R.string.snack_text_copied, detail = "\u201c" + t.take(48).replace('\n', ' ') + if (t.length > 48) "\u2026\u201d" else "\u201d"))
+        confirmCopy(R.string.snack_text_copied)
+        finish()
     }
 
     fun selectAll() {
@@ -241,11 +246,17 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun shareText() {
-        selectedText()?.let { ImageActions.shareText(app, it, app.getString(R.string.share_text_chooser)) }
+        selectedText()?.let {
+            ImageActions.shareText(app, it, app.getString(R.string.share_text_chooser))
+            finish()
+        }
     }
 
     fun searchText() {
-        selectedText()?.let { ImageActions.webSearch(app, it) }
+        selectedText()?.let {
+            ImageActions.webSearch(app, it)
+            finish()
+        }
     }
 
     // ---- image actions ----
@@ -260,16 +271,16 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
     fun copyImage() {
         val bmp = frameBitmap() ?: return
         if (ImageActions.copyImage(app, bmp)) {
-            copied = Copied.IMAGE
-            show(Note(R.string.snack_image_copied, detailRes = R.string.snack_image_copied_sub, thumb = bmp))
+            confirmCopy(R.string.snack_image_copied)
+            finish()
         } else show(Note(R.string.snack_copy_failed))
     }
 
     fun copyCutout() {
         val c = cut as? CutState.Ready ?: return
         if (ImageActions.copyImage(app, c.bitmap)) {
-            copied = Copied.CUTOUT
-            show(Note(R.string.snack_cutout_copied, detailRes = R.string.snack_cutout_copied_sub, thumb = c.bitmap))
+            confirmCopy(R.string.snack_cutout_copied)
+            finish()
         } else show(Note(R.string.snack_copy_failed))
     }
 
@@ -277,12 +288,34 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
     private fun currentImage(): Bitmap? = if (showCutout) (cut as? CutState.Ready)?.bitmap else frameBitmap()
 
     fun shareImage() {
-        currentImage()?.let { ImageActions.shareImage(app, it, app.getString(R.string.share_image_chooser)) }
+        currentImage()?.let {
+            ImageActions.shareImage(app, it, app.getString(R.string.share_image_chooser))
+            finish()
+        }
     }
 
     fun saveImage() {
         val bmp = currentImage() ?: return
-        show(Note(if (ImageActions.save(app, bmp)) R.string.snack_saved else R.string.snack_save_failed))
+        if (ImageActions.save(app, bmp)) {
+            Toast.makeText(app, R.string.snack_saved, Toast.LENGTH_SHORT).show()
+            finish()
+        } else {
+            show(Note(R.string.snack_save_failed))
+        }
+    }
+
+    /**
+     * Android 13 and newer confirm a copy on their own (the clipboard preview at the
+     * bottom of the screen); older versions get a short toast, as the overlay closes.
+     */
+    private fun confirmCopy(message: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(app, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun finish() {
+        finished = true
     }
 
     fun removeBackground() {

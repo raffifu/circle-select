@@ -33,6 +33,10 @@ Downloaded on first use into app storage and checked by size and SHA-256:
 
 ## Building
 
-CI builds a debug APK and a release APK signed with the debug key (artifact `circle-select-apk`). Locally: `./gradlew :app:assembleDebug`. Engine tests with the real models: `MODELS_DIR=/some/folder ./gradlew :core:test`.
+CI builds a debug APK and a release APK signed with the debug key (artifact `circle-select-apk`).
+
+On NixOS (or anywhere with Nix and flakes): `nix run .#apk` builds both APKs with the Android SDK and JDK from `flake.nix`, and prints where they are. `nix develop` gives a shell with the same tools for running `./gradlew` yourself.
+
+Elsewhere, with the Android SDK installed: `./gradlew :app:assembleDebug`. Engine tests with the real models: `MODELS_DIR=/some/folder ./gradlew :core:test`.
 
 Android 11 (API 30) or newer.
