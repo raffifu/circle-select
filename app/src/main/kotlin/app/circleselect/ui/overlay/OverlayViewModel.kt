@@ -182,12 +182,12 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
                 clearFrame()
                 selection = r.range
             }
-            is StrokeResult.Frame -> setFrame(r.box)
+            is StrokeResult.Frame -> frameOn(r.box)
             StrokeResult.Nothing -> if (textMode && ocr?.isEmpty == true) show(Note(R.string.msg_no_text))
         }
     }
 
-    fun setFrame(box: Box) {
+    fun frameOn(box: Box) {
         selection = null
         showCutout = false
         frame = box
@@ -197,7 +197,7 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
 
     fun wholeScreen() {
         val img = image ?: return
-        setFrame(Box(0f, 0f, img.width.toFloat(), img.height.toFloat()))
+        frameOn(Box(0f, 0f, img.width.toFloat(), img.height.toFloat()))
     }
 
     fun toggleTextMode() {

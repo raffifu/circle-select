@@ -127,7 +127,7 @@ fun OverlayScreen(vm: OverlayViewModel, onClose: () -> Unit) {
                                 }
                             }
                             if (grab is Grab.Corner) {
-                                f?.let { vm.setFrame(it) }
+                                f?.let { vm.frameOn(it) }
                                 liveFrame = null
                             }
                             return@awaitEachGesture
