@@ -1,0 +1,474 @@
+package app.circleselect.ui.overlay
+
+import android.app.Application
+import android.graphics.Bitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.circleselect.CircleSelectApp
+import app.circleselect.R
+import app.circleselect.capture.Capture
+import app.circleselect.core.ArgbImage
+import app.circleselect.core.Box
+import app.circleselect.core.models.ModelPack
+import app.circleselect.core.models.ModelPacks
+import app.circleselect.core.ocr.OcrResult
+import app.circleselect.core.sam.Cutout
+import app.circleselect.core.sam.Cutter
+import app.circleselect.core.sam.SamModel
+import app.circleselect.core.select.Stroke
+import app.circleselect.core.select.StrokeResult
+import app.circleselect.core.select.TextSelection
+import app.circleselect.core.select.WordRange
+import app.circleselect.engine.ModelState
+import app.circleselect.util.ImageActions
+import app.circleselect.util.toArgbImage
+import app.circleselect.util.toBitmap
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
+
+sealed interface TextState {
+    data object Idle : TextState
+    data object Reading : TextState
+    data object NeedsModel : TextState
+    data class Ready(val ocr: OcrResult) : TextState
+}
+
+sealed interface CutState {
+    data object None : CutState
+    data object Working : CutState
+    data class Ready(val cutout: Cutout, val bitmap: Bitmap) : CutState
+    data object NoObject : CutState
+    data object Failed : CutState
+}
+
+/** A short note at the bottom of the screen. [thumb] is a small picture of what was copied. */
+data class Note(val title: Int, val detail: String? = null, val detailRes: Int? = null, val thumb: Bitmap? = null, val action: NoteAction? = null)
+
+enum class NoteAction { DOWNLOAD_TEXT, COPY_PLAIN, CLOSE }
+
+enum class Sheet { TEXT_MODEL, CUTOUT_MODEL }
+
+enum class Copied { TEXT, IMAGE, CUTOUT }
+
+/**
+ * Everything the overlay shows, in screenshot pixels. Text recognition runs as soon
+ * as the screenshot arrives. After a circle, the cutout is worked out quietly in the
+ * background so Remove background is ready when you tap it.
+ */
+class OverlayViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as CircleSelectApp
+    val models get() = app.models
+    private val ocrThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val samThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
+    var screenshot by mutableStateOf<Bitmap?>(null); private set
+    private var image: ArgbImage? = null
+    var text by mutableStateOf<TextState>(TextState.Idle); private set
+    var textMode by mutableStateOf(false); private set
+    var selection by mutableStateOf<WordRange?>(null); private set
+    var frame by mutableStateOf<Box?>(null); private set
+    var cut by mutableStateOf<CutState>(CutState.None); private set
+    /** The cutout is on screen (Remove background was tapped, or an object was tapped). */
+    var showCutout by mutableStateOf(false); private set
+    var note by mutableStateOf<Note?>(null); private set
+    var sheet by mutableStateOf<Sheet?>(null); private set
+    var copied by mutableStateOf<Copied?>(null); private set
+    var blocked by mutableStateOf(false); private set
+
+    private var sam: SamModel? = null
+    private var cutJob: Job? = null
+    private var generation = 0
+    private var wholeScreen: Cutter.Prepared? = null
+    private var noteJob: Job? = null
+
+    fun load(capture: Capture) {
+        reset()
+        wholeScreen = null
+        when (capture) {
+            is Capture.Problem -> {
+                screenshot = null
+                image = null
+                blocked = false
+                show(Note(if (capture.reason == Capture.Reason.ASSIST_NO_SCREENSHOT) R.string.msg_assist_screenshot else R.string.msg_no_capture, action = NoteAction.CLOSE), sticky = true)
+            }
+            is Capture.Shot -> {
+                screenshot = capture.bitmap
+                val img = capture.bitmap.toArgbImage()
+                image = img
+                blocked = img.looksBlank()
+                if (blocked) {
+                    show(Note(R.string.msg_blocked, action = NoteAction.CLOSE), sticky = true)
+                } else {
+                    readText()
+                }
+            }
+        }
+    }
+
+    private fun readText() {
+        val img = image ?: return
+        if (app.models.text.value != ModelState.Ready) {
+            text = TextState.NeedsModel
+            return
+        }
+        text = TextState.Reading
+        viewModelScope.launch {
+            val result = withContext(ocrThread) {
+                runCatching { app.engines.ocr()?.recognize(img) }.onFailure {
+                    android.util.Log.e("CircleSelect", "text recognition failed", it)
+                }.getOrNull()
+            }
+            if (image !== img) return@launch
+            text = if (result != null) TextState.Ready(result) else TextState.Idle
+        }
+    }
+
+    private val ocr: OcrResult? get() = (text as? TextState.Ready)?.ocr
+
+    // ---- gestures (screenshot pixels) ----
+
+    fun onTap(x: Float, y: Float, slop: Float) {
+        if (blocked || image == null) return
+        val word = ocr?.let { TextSelection.wordAt(it, x, y, slop) }
+        when {
+            word != null && !showCutout -> {
+                clearFrame()
+                selection = WordRange(word.index, word.index)
+            }
+            selection != null || frame != null || showCutout -> reset()
+            else -> cutAt(x, y)
+        }
+    }
+
+    private var anchor: Int? = null
+
+    fun onLongPress(x: Float, y: Float, slop: Float): Boolean {
+        val o = ocr ?: return false
+        val w = TextSelection.wordAt(o, x, y, slop) ?: return false
+        clearFrame()
+        anchor = w.index
+        selection = WordRange(w.index, w.index)
+        return true
+    }
+
+    fun onLongDrag(x: Float, y: Float, slop: Float) {
+        val o = ocr ?: return
+        val a = anchor ?: return
+        val w = TextSelection.wordAt(o, x, y, slop * 3) ?: return
+        selection = WordRange.of(a, w.index)
+    }
+
+    /** Moves one end of the selection: [start] true for the first word. */
+    fun onHandleDrag(start: Boolean, x: Float, y: Float, slop: Float) {
+        val o = ocr ?: return
+        val sel = selection ?: return
+        val w = TextSelection.wordAt(o, x, y, slop * 3) ?: return
+        selection = if (start) WordRange.of(w.index, sel.last) else WordRange.of(sel.first, w.index)
+    }
+
+    fun onStroke(points: List<Pair<Float, Float>>, minSize: Float) {
+        val img = image ?: return
+        if (blocked) return
+        when (val r = Stroke.classify(points, ocr, img.width, img.height, minSize, textMode)) {
+            is StrokeResult.Text -> {
+                clearFrame()
+                selection = r.range
+            }
+            is StrokeResult.Frame -> setFrame(r.box)
+            StrokeResult.Nothing -> if (textMode && ocr?.isEmpty == true) show(Note(R.string.msg_no_text))
+        }
+    }
+
+    fun setFrame(box: Box) {
+        selection = null
+        showCutout = false
+        frame = box
+        copied = null
+        prepareCut()
+    }
+
+    fun wholeScreen() {
+        val img = image ?: return
+        setFrame(Box(0f, 0f, img.width.toFloat(), img.height.toFloat()))
+    }
+
+    fun toggleTextMode() {
+        textMode = !textMode
+        if (textMode) {
+            clearFrame()
+            when (val t = text) {
+                TextState.NeedsModel -> sheet = Sheet.TEXT_MODEL
+                is TextState.Ready -> if (t.ocr.isEmpty) show(Note(R.string.msg_no_text))
+                else -> Unit
+            }
+        }
+    }
+
+    // ---- text actions ----
+
+    fun selectedText(): String? {
+        val o = ocr ?: return null
+        val s = selection ?: return null
+        return TextSelection.text(o, s)
+    }
+
+    fun selectionBoxes(): List<Box> {
+        val o = ocr ?: return emptyList()
+        val s = selection ?: return emptyList()
+        return TextSelection.highlight(o, s)
+    }
+
+    fun copyText() {
+        val t = selectedText() ?: return
+        ImageActions.copyText(app, t)
+        copied = Copied.TEXT
+        show(Note(R.string.snack_text_copied, detail = "\u201c" + t.take(48).replace('\n', ' ') + if (t.length > 48) "\u2026\u201d" else "\u201d"))
+    }
+
+    fun selectAll() {
+        val o = ocr ?: return
+        if (o.isEmpty) return
+        clearFrame()
+        selection = WordRange(0, o.words.lastIndex)
+    }
+
+    fun shareText() {
+        selectedText()?.let { ImageActions.shareText(app, it, app.getString(R.string.share_text_chooser)) }
+    }
+
+    fun searchText() {
+        selectedText()?.let { ImageActions.webSearch(app, it) }
+    }
+
+    // ---- image actions ----
+
+    private fun frameBitmap(): Bitmap? {
+        val img = image ?: return null
+        val f = frame?.toPixels(img.width, img.height) ?: return null
+        if (f.width < 1 || f.height < 1) return null
+        return img.crop(f).toBitmap()
+    }
+
+    fun copyImage() {
+        val bmp = frameBitmap() ?: return
+        if (ImageActions.copyImage(app, bmp)) {
+            copied = Copied.IMAGE
+            show(Note(R.string.snack_image_copied, detailRes = R.string.snack_image_copied_sub, thumb = bmp))
+        } else show(Note(R.string.snack_copy_failed))
+    }
+
+    fun copyCutout() {
+        val c = cut as? CutState.Ready ?: return
+        if (ImageActions.copyImage(app, c.bitmap)) {
+            copied = Copied.CUTOUT
+            show(Note(R.string.snack_cutout_copied, detailRes = R.string.snack_cutout_copied_sub, thumb = c.bitmap))
+        } else show(Note(R.string.snack_copy_failed))
+    }
+
+    /** The picture the image actions act on: the cutout while it's shown, else the framed crop. */
+    private fun currentImage(): Bitmap? = if (showCutout) (cut as? CutState.Ready)?.bitmap else frameBitmap()
+
+    fun shareImage() {
+        currentImage()?.let { ImageActions.shareImage(app, it, app.getString(R.string.share_image_chooser)) }
+    }
+
+    fun saveImage() {
+        val bmp = currentImage() ?: return
+        show(Note(if (ImageActions.save(app, bmp)) R.string.snack_saved else R.string.snack_save_failed))
+    }
+
+    fun removeBackground() {
+        if (app.models.cutout.value != ModelState.Ready) {
+            sheet = Sheet.CUTOUT_MODEL
+            return
+        }
+        showCutout = true
+        copied = null
+        when (cut) {
+            CutState.None, CutState.Failed -> prepareCut()
+            CutState.NoObject -> noObject()
+            else -> Unit
+        }
+    }
+
+    fun showOriginal() {
+        showCutout = false
+        copied = null
+        if (frame == null) reset()
+    }
+
+    fun cancelCut() {
+        generation++
+        cutJob?.cancel()
+        cut = CutState.None
+        showCutout = false
+    }
+
+    private fun noObject() {
+        showCutout = false
+        show(Note(R.string.msg_no_object, action = if (frame != null) NoteAction.COPY_PLAIN else null))
+    }
+
+    /** Works out the cutout for the current frame. It stays hidden until Remove background is tapped. */
+    private fun prepareCut() {
+        val img = image ?: return
+        val f = frame ?: return
+        if (app.models.cutout.value != ModelState.Ready) return
+        val gen = ++generation
+        cutJob?.cancel()
+        cut = CutState.Working
+        cutJob = viewModelScope.launch {
+            val result = withContext(samThread) {
+                runCatching {
+                    val model = sam ?: app.engines.openSam()?.also { sam = it } ?: return@runCatching null
+                    val cutter = Cutter(model)
+                    val prepared = cutter.prepare(img, cutter.regionFor(f, img.width, img.height))
+                    cutter.cutFrame(prepared, f)
+                }
+            }
+            if (gen != generation) return@launch
+            onCutResult(result)
+        }
+    }
+
+    private fun cutAt(x: Float, y: Float) {
+        val img = image ?: return
+        if (app.models.cutout.value != ModelState.Ready) {
+            sheet = Sheet.CUTOUT_MODEL
+            return
+        }
+        val gen = ++generation
+        cutJob?.cancel()
+        selection = null
+        frame = null
+        showCutout = true
+        cut = CutState.Working
+        cutJob = viewModelScope.launch {
+            val result = withContext(samThread) {
+                runCatching {
+                    val model = sam ?: app.engines.openSam()?.also { sam = it } ?: return@runCatching null
+                    val cutter = Cutter(model)
+                    val prepared = wholeScreen ?: cutter.prepare(img).also { wholeScreen = it }
+                    cutter.cutAt(prepared, x, y)
+                }
+            }
+            if (gen != generation) return@launch
+            onCutResult(result)
+        }
+    }
+
+    private fun onCutResult(result: Result<Cutout?>) {
+        val c = result.getOrNull()
+        cut = when {
+            result.isFailure -> {
+                android.util.Log.e("CircleSelect", "cutout failed", result.exceptionOrNull())
+                CutState.Failed
+            }
+            c == null -> CutState.NoObject
+            else -> CutState.Ready(c, c.image.toBitmap())
+        }
+        if (showCutout) {
+            when (cut) {
+                CutState.NoObject -> noObject()
+                CutState.Failed -> {
+                    showCutout = false
+                    show(Note(R.string.msg_cutout_failed))
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    // ---- models ----
+
+    /** Starts the download; the sheet stays open with its progress and closes once the model is ready. */
+    fun download(sheetShown: Sheet) {
+        val pack: ModelPack = if (sheetShown == Sheet.TEXT_MODEL) ModelPacks.TEXT else ModelPacks.CUTOUT
+        app.models.download(pack)
+        viewModelScope.launch {
+            val state = app.models.state(pack).first { it == ModelState.Ready || it == ModelState.Failed }
+            if (sheet == sheetShown) sheet = null
+            if (state == ModelState.Failed) {
+                show(Note(R.string.model_failed))
+                return@launch
+            }
+            if (pack == ModelPacks.TEXT) readText() else if (frame != null) {
+                showCutout = true
+                prepareCut()
+            }
+        }
+    }
+
+    fun dismissSheet() {
+        sheet = null
+    }
+
+    fun noteAction(a: NoteAction, close: () -> Unit) {
+        note = null
+        when (a) {
+            NoteAction.DOWNLOAD_TEXT -> sheet = Sheet.TEXT_MODEL
+            NoteAction.COPY_PLAIN -> copyImage()
+            NoteAction.CLOSE -> close()
+        }
+    }
+
+    fun dismissNote() {
+        note = null
+    }
+
+    // ---- housekeeping ----
+
+    /** Back: clears what's selected first; false when there is nothing left to clear. */
+    fun back(): Boolean {
+        if (sheet != null) { sheet = null; return true }
+        if (showCutout && frame != null) { showOriginal(); return true }
+        if (selection != null || frame != null || showCutout) { reset(); return true }
+        return false
+    }
+
+    private fun clearFrame() {
+        generation++
+        cutJob?.cancel()
+        frame = null
+        showCutout = false
+        cut = CutState.None
+        copied = null
+    }
+
+    private fun reset() {
+        clearFrame()
+        selection = null
+        anchor = null
+        note = null
+    }
+
+    private fun show(n: Note, sticky: Boolean = false) {
+        note = n
+        noteJob?.cancel()
+        if (!sticky) {
+            noteJob = viewModelScope.launch {
+                delay(3500)
+                if (note === n) note = null
+            }
+        }
+    }
+
+    override fun onCleared() {
+        generation++
+        val model = sam
+        sam = null
+        // Close on the thread that uses it, after any run in progress.
+        samThread.executor.execute { runCatching { model?.close() } }
+        samThread.close()
+        ocrThread.close()
+        super.onCleared()
+    }
+}
