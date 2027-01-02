@@ -4,6 +4,12 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+/** Commits on the branch, so every newer build has a higher version and installs as an update. */
+val commitCount: Int = runCatching {
+    val p = ProcessBuilder("git", "rev-list", "--count", "HEAD").directory(rootDir).redirectErrorStream(true).start()
+    p.inputStream.bufferedReader().readText().trim().toInt().also { p.waitFor() }
+}.getOrDefault(1)
+
 android {
     namespace = "app.circleselect"
     compileSdk = 36
@@ -12,18 +18,32 @@ android {
         applicationId = "app.circleselect"
         minSdk = 30
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = commitCount
+        versionName = "0.1.$commitCount"
         // ONNX Runtime ships these ABIs; phones are arm64.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
+    signingConfigs {
+        // One test key kept in the repo, so every build (CI, nix run .#apk, your
+        // machine) has the same signature and installs over the last one. Replace
+        // it with a private key before publishing anywhere.
+        create("test") {
+            storeFile = file("signing/test.keystore")
+            storePassword = "circleselect"
+            keyAlias = "circleselect"
+            keyPassword = "circleselect"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("test")
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key so the test build installs; replace with your own key to publish.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("test")
         }
     }
     compileOptions {

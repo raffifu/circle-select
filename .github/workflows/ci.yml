@@ -14,6 +14,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the version code is the commit count.
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -42,14 +45,6 @@ jobs:
       - name: Lint
         run: ./gradlew :app:lintDebug
 
-      - name: Upload APKs
-        uses: actions/upload-artifact@v4
-        with:
-          name: circle-select-apk
-          path: |
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/apk/debug/*.apk
-
       - name: Upload lint report
         if: always()
         uses: actions/upload-artifact@v4
@@ -64,12 +59,23 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the version code is the commit count.
+          fetch-depth: 0
 
       - uses: cachix/install-nix-action@v31
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      # The same command you run on NixOS.
+      # The same command you run on NixOS; its APKs are the ones to install.
       - name: nix run .#apk
         run: nix run .#apk
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: circle-select-apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/debug/*.apk

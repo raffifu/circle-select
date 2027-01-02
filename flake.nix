@@ -73,10 +73,12 @@
                 t.sdk
                 t.jdk
                 t.pkgs.git
+                t.pkgs.android-tools
               ];
               shellHook = ''
                 echo "Android SDK ${platformVersion} and JDK 17 ready."
                 echo "Build the APK with: ./gradlew :app:assembleRelease"
+                echo "Or build and install it on a phone over adb with: nix run .#install"
               '';
             }
           );
@@ -117,10 +119,30 @@
             program = "${script}/bin/build-apk";
             meta.description = "Build the APKs of the Circle Select app";
           };
+          # nix run .#install builds the release APK and installs it on the phone
+          # connected over adb (USB debugging on), as an update when it's there.
+          installScript = t.pkgs.writeShellApplication {
+            name = "install-apk";
+            runtimeInputs = [
+              script
+              t.pkgs.android-tools
+              t.pkgs.git
+            ];
+            text = ''
+              root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+              build-apk "$@"
+              adb install -r "$root/app/build/outputs/apk/release/app-release.apk"
+            '';
+          };
         in
         {
           apk = app;
           default = app;
+          install = {
+            type = "app";
+            program = "${installScript}/bin/install-apk";
+            meta.description = "Build the release APK and install it over adb";
+          };
         }
       );
     };

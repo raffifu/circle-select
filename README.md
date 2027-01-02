@@ -33,9 +33,9 @@ Downloaded on first use into app storage and checked by size and SHA-256:
 
 ## Building
 
-CI builds a debug APK and a release APK signed with the debug key (artifact `circle-select-apk`).
+CI builds a debug APK and a release APK through the flake (artifact `circle-select-apk`). Both are signed with the test key in `app/signing/`, the same for every build, so a newer APK installs over an older one; the version code is the commit count. Replace the key with a private one before publishing the app anywhere.
 
-On NixOS (or anywhere with Nix and flakes): `nix run .#apk` builds both APKs with the Android SDK and JDK from `flake.nix`, and prints where they are. `nix develop` gives a shell with the same tools for running `./gradlew` yourself.
+On NixOS (or anywhere with Nix and flakes): `nix run .#apk` builds both APKs with the Android SDK and JDK from `flake.nix`, and prints where they are. `nix run .#install` builds the release APK and installs it on a phone connected over adb. `nix develop` gives a shell with the same tools, adb included, for running `./gradlew` yourself.
 
 Elsewhere, with the Android SDK installed: `./gradlew :app:assembleDebug`. Engine tests with the real models: `MODELS_DIR=/some/folder ./gradlew :core:test`.
 
