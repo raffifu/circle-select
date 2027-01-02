@@ -4,7 +4,7 @@
 
     <string name="app_name">Circle Select</string>
     <string name="tile_label">Circle Select</string>
-    <string name="a11y_description">Lets Circle Select take a screenshot when you tap its Quick Settings tile or the accessibility button. It reads no screen content otherwise, and nothing leaves your phone.</string>
+    <string name="a11y_description">Lets Circle Select take a screenshot when you tap its Quick Settings tile or the accessibility button. It reads no screen content otherwise. Nothing leaves your phone unless you tap Search.</string>
 
     <!-- Setup -->
     <string name="setup_title">Circle Select</string>
@@ -38,13 +38,14 @@
     <string name="copy">Copy</string>
     <string name="copied">Copied</string>
     <string name="select_all">Select all</string>
-    <string name="web_search">Web search</string>
+    <string name="search">Search</string>
     <string name="share">Share</string>
     <string name="save">Save</string>
     <string name="more">More</string>
     <string name="copy_image">Copy image</string>
     <string name="remove_background">Remove background</string>
-    <string name="removing_background">Removing background…</string>
+    <string name="finding_object">Finding the object…</string>
+    <string name="cutting_out">Cutting it out…</string>
     <string name="cancel">Cancel</string>
     <string name="copy_cutout">Copy cutout</string>
     <string name="show_original">Show original</string>
@@ -74,6 +75,27 @@
     <string name="sheet_text_body">Selecting text runs on your phone with PP-OCRv4. It needs a one-time download of about %1$d MB from PyPI. After that it works offline.</string>
     <string name="not_now">Not now</string>
     <string name="download">Download</string>
+
+    <!-- Search -->
+    <string name="search_full">Full screen</string>
+    <string name="search_smaller">Smaller</string>
+    <string name="open_in_browser">Open in browser</string>
+    <string name="circled_area">Circled area</string>
+    <string name="search_sending">Sending the circled area to %1$s…</string>
+    <string name="search_send_failed">Couldn\'t send the image.</string>
+    <string name="try_again">Try again</string>
+    <string name="ask_image_title">Send this image to %1$s?</string>
+    <string name="ask_image_body">Image search sends only the circled area to %1$s. %2$s gets the image and your IP address and may keep them. Nothing is sent until you tap Search.</string>
+    <string name="dont_ask_again">Don\'t ask again</string>
+
+    <string name="settings_search_title">Search engines</string>
+    <string name="settings_text_search">Text search</string>
+    <string name="settings_image_search">Image search</string>
+    <string name="settings_custom_hint" formatted="false">A search address with %s where the text goes</string>
+    <string name="settings_custom_invalid" formatted="false">Use an address that starts with https:// and has %s in it.</string>
+    <string name="settings_lens_note">In the browser, no Google app needed</string>
+    <string name="settings_ask_image">Ask before sending an image</string>
+    <string name="settings_search_note">Images and text are sent only when you tap Search, and only to the engine picked here.</string>
 
     <string name="share_text_chooser">Share text</string>
     <string name="share_image_chooser">Share image</string>

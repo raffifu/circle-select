@@ -24,13 +24,25 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import app.circleselect.core.search.ImageEngine
+import app.circleselect.core.search.SearchUrls
+import app.circleselect.core.search.TextEngine
+import app.circleselect.search.SearchPrefs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -129,6 +141,65 @@ private fun SetupScreen(
         Text(stringResource(R.string.setup_models_note), style = MaterialTheme.typography.bodyMedium)
         ModelCard(app, ModelPacks.TEXT, R.string.model_text_title, R.string.model_text_desc)
         ModelCard(app, ModelPacks.CUTOUT, R.string.model_cutout_title, R.string.model_cutout_desc)
+
+        Text(stringResource(R.string.settings_search_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+        SearchSettings(app.search)
+    }
+}
+
+@Composable
+private fun SearchSettings(prefs: SearchPrefs) {
+    var text by remember { mutableStateOf(prefs.textEngine) }
+    var custom by remember { mutableStateOf(prefs.customTemplate) }
+    var image by remember { mutableStateOf(prefs.imageEngine) }
+    var ask by remember { mutableStateOf(prefs.askBeforeImage) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(vertical = 12.dp)) {
+            Text(stringResource(R.string.settings_text_search), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            TextEngine.entries.forEach { e ->
+                Choice(e.label, null, selected = text == e) { text = e; prefs.textEngine = e }
+            }
+            if (text == TextEngine.CUSTOM) {
+                val bad = custom.isNotBlank() && !SearchUrls.isValidTemplate(custom)
+                OutlinedTextField(
+                    value = custom,
+                    onValueChange = { custom = it; prefs.customTemplate = it },
+                    label = { Text(stringResource(R.string.settings_custom_hint)) },
+                    placeholder = { Text("https://example.com/search?q=%s") },
+                    singleLine = true,
+                    isError = bad,
+                    supportingText = if (bad) ({ Text(stringResource(R.string.settings_custom_invalid)) }) else null,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+            }
+            Text(stringResource(R.string.settings_image_search), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp))
+            ImageEngine.entries.forEach { e ->
+                val note = if (e == ImageEngine.LENS) stringResource(R.string.settings_lens_note) else null
+                Choice(e.label, note, selected = image == e) { image = e; prefs.imageEngine = e }
+            }
+            Row(
+                Modifier.fillMaxWidth().toggleable(ask, role = Role.Switch) { ask = it; prefs.askBeforeImage = it }.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.settings_ask_image), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Switch(checked = ask, onCheckedChange = null)
+            }
+            Text(stringResource(R.string.settings_search_note), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun Choice(label: String, note: String?, selected: Boolean, onPick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onPick).padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(8.dp))
+        Column {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
     }
 }
 

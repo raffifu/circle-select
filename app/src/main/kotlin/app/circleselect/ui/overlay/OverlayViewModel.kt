@@ -19,6 +19,10 @@ import app.circleselect.core.models.ModelPacks
 import app.circleselect.core.ocr.OcrResult
 import app.circleselect.core.sam.Cutout
 import app.circleselect.core.sam.Cutter
+import app.circleselect.core.sam.Outline
+import app.circleselect.core.search.ImageEngine
+import app.circleselect.core.search.SearchUrls
+import app.circleselect.core.search.TextEngine
 import app.circleselect.core.sam.SamModel
 import app.circleselect.core.select.Stroke
 import app.circleselect.core.select.StrokeResult
@@ -28,6 +32,7 @@ import app.circleselect.engine.ModelState
 import app.circleselect.util.ImageActions
 import app.circleselect.util.toArgbImage
 import app.circleselect.util.toBitmap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
@@ -46,7 +51,8 @@ sealed interface TextState {
 sealed interface CutState {
     data object None : CutState
     data object Working : CutState
-    data class Ready(val cutout: Cutout, val bitmap: Bitmap) : CutState
+    /** [outline] is the object's edge, in cutout pixels, for the traced glow. */
+    data class Ready(val cutout: Cutout, val bitmap: Bitmap, val outline: List<FloatArray>) : CutState
     data object NoObject : CutState
     data object Failed : CutState
 }
@@ -59,6 +65,13 @@ enum class NoteAction { DOWNLOAD_TEXT, COPY_PLAIN, CLOSE }
 enum class Sheet { TEXT_MODEL, CUTOUT_MODEL }
 
 enum class Copied { TEXT, IMAGE, CUTOUT }
+
+/** The search sheet: results from the picked engine, shown over the overlay. */
+sealed interface SearchView {
+    data class Text(val query: String, val engine: TextEngine, val url: String) : SearchView
+    /** [jpeg] is what the engine gets: the circled area (or the cutout on white), as base64 JPEG. */
+    data class Image(val thumb: Bitmap, val jpeg: String, val engine: ImageEngine) : SearchView
+}
 
 /**
  * Everything the overlay shows, in screenshot pixels. Text recognition runs as soon
@@ -84,7 +97,11 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
     var sheet by mutableStateOf<Sheet?>(null); private set
     var copied by mutableStateOf<Copied?>(null); private set
     var blocked by mutableStateOf(false); private set
-    /** Set once an action is done (copied, shared, searched, saved): the overlay closes. */
+    var search by mutableStateOf<SearchView?>(null); private set
+    /** The engine to name in the question before the first image is sent, while it's shown. */
+    var askImage by mutableStateOf<ImageEngine?>(null); private set
+    private var pendingImage: Bitmap? = null
+    /** Set once an action is done (copied, shared, saved, opened in the browser): the overlay closes. */
     var finished by mutableStateOf(false); private set
 
     private var sam: SamModel? = null
@@ -252,11 +269,74 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun searchText() {
-        selectedText()?.let {
-            ImageActions.webSearch(app, it)
-            finish()
+    // ---- search ----
+
+    /** Opens the sheet with the text engine's results. The overlay stays open behind it. */
+    fun searchText(engine: TextEngine = app.search.textEngine) {
+        val q = (search as? SearchView.Text)?.query ?: selectedText() ?: return
+        val url = SearchUrls.text(app.search.template(engine), q) ?: return
+        search = SearchView.Text(q, engine, url)
+    }
+
+    /** Image search: asks first the first time, then sends only the circled area to the engine. */
+    fun searchImage() {
+        val bmp = imageForSearch() ?: return
+        val engine = app.search.imageEngine
+        if (app.search.askBeforeImage) {
+            pendingImage = bmp
+            askImage = engine
+        } else {
+            sendImage(bmp, engine)
         }
+    }
+
+    fun confirmImage(dontAskAgain: Boolean) {
+        val engine = askImage ?: return
+        val bmp = pendingImage ?: return
+        if (dontAskAgain) app.search.askBeforeImage = false
+        askImage = null
+        pendingImage = null
+        sendImage(bmp, engine)
+    }
+
+    fun cancelImage() {
+        askImage = null
+        pendingImage = null
+    }
+
+    /** The engine chip in the sheet: searches the same text or image with another engine, this once. */
+    fun switchText(engine: TextEngine) = searchText(engine)
+
+    fun switchImage(engine: ImageEngine) {
+        val cur = search as? SearchView.Image ?: return
+        search = cur.copy(engine = engine)
+    }
+
+    val customTemplate: String get() = app.search.customTemplate
+
+    fun closeSearch() {
+        search = null
+    }
+
+    /** Opens [url] in the browser and closes the overlay. */
+    fun openInBrowser(url: String) {
+        if (ImageActions.openInBrowser(app, url)) finish()
+    }
+
+    private fun sendImage(bmp: Bitmap, engine: ImageEngine) {
+        viewModelScope.launch {
+            val jpeg = withContext(Dispatchers.Default) { ImageActions.jpegBase64(bmp, 1600) }
+            search = SearchView.Image(bmp, jpeg, engine)
+        }
+    }
+
+    /** The cutout on white while it's shown (engines don't read transparency well), else the framed crop. */
+    private fun imageForSearch(): Bitmap? {
+        if (showCutout) {
+            val c = (cut as? CutState.Ready)?.bitmap ?: return null
+            return ImageActions.onWhite(c)
+        }
+        return frameBitmap()
     }
 
     // ---- image actions ----
@@ -364,7 +444,7 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
                     val model = sam ?: app.engines.openSam()?.also { sam = it } ?: return@runCatching null
                     val cutter = Cutter(model)
                     val prepared = cutter.prepare(img, cutter.regionFor(f, img.width, img.height))
-                    cutter.cutFrame(prepared, f)
+                    cutter.cutFrame(prepared, f)?.let { it to Outline.trace(it.image) }
                 }
             }
             if (gen != generation) return@launch
@@ -390,7 +470,7 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
                     val model = sam ?: app.engines.openSam()?.also { sam = it } ?: return@runCatching null
                     val cutter = Cutter(model)
                     val prepared = wholeScreen ?: cutter.prepare(img).also { wholeScreen = it }
-                    cutter.cutAt(prepared, x, y)
+                    cutter.cutAt(prepared, x, y)?.let { it to Outline.trace(it.image) }
                 }
             }
             if (gen != generation) return@launch
@@ -398,15 +478,15 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun onCutResult(result: Result<Cutout?>) {
-        val c = result.getOrNull()
+    private fun onCutResult(result: Result<Pair<Cutout, List<FloatArray>>?>) {
+        val c = result.getOrNull()?.first
         cut = when {
             result.isFailure -> {
                 android.util.Log.e("CircleSelect", "cutout failed", result.exceptionOrNull())
                 CutState.Failed
             }
             c == null -> CutState.NoObject
-            else -> CutState.Ready(c, c.image.toBitmap())
+            else -> CutState.Ready(c, c.image.toBitmap(), outline = result.getOrNull()?.second.orEmpty())
         }
         if (showCutout) {
             when (cut) {
@@ -461,6 +541,8 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
 
     /** Back: clears what's selected first; false when there is nothing left to clear. */
     fun back(): Boolean {
+        if (askImage != null) { cancelImage(); return true }
+        if (search != null) { search = null; return true }
         if (sheet != null) { sheet = null; return true }
         if (showCutout && frame != null) { showOriginal(); return true }
         if (selection != null || frame != null || showCutout) { reset(); return true }
@@ -478,6 +560,8 @@ class OverlayViewModel(application: Application) : AndroidViewModel(application)
 
     private fun reset() {
         clearFrame()
+        search = null
+        cancelImage()
         selection = null
         anchor = null
         note = null

@@ -2,11 +2,17 @@
 
 An Android app in the spirit of Circle to Search that works on any phone, de-Googled ones included. Open it over any screen, then:
 
-1. **Select text:** long-press a word and drag, tap a word, or scribble along a line. Copy, select all, share or web search.
+1. **Select text:** long-press a word and drag, tap a word, or scribble along a line. Copy, select all, share or Search.
 2. **Copy an image:** circle anything, then Copy image puts exactly the framed area on the clipboard as a PNG.
-3. **Remove the background:** circle it (or just tap the object), then Remove background and Copy cutout gives a transparent PNG.
+3. **Remove the background:** circle it (or just tap the object), then Remove background and Copy cutout gives a transparent PNG. The object is found with a light scan, its edge is traced in colour, and it lifts off the screen.
+4. **Search:** selected text or a circled image opens the engine's results in a sheet over the screen. Drag it up for full screen or open it in the browser; Back closes the sheet.
 
-Everything runs on the phone. The only network use is the one-time model downloads; Web search, when you tap it, opens your browser with the selected text.
+A thin blue-violet ring follows the screen's own rounded corners while Circle Select is open (Android 12 and newer report the corner radius; older phones get 28 dp). It stays still when the system's Remove animations setting is on.
+
+Everything else runs on the phone. The network is used for the one-time model downloads and for Search, which sends only the text or the circled area (the cutout on white when it's shown), only when you tap Search, and only to the engine picked in settings:
+
+- **Text:** DuckDuckGo (default), Google, Brave Search, Startpage, or a custom address with `%s`.
+- **Image:** Bing Visual Search (default), Google Lens (in the browser, no Google app needed), Yandex Images or TinEye. The first image search asks before sending, until you tick Don't ask again. The image goes through the engine's own upload form, as JPEG with its longest side at most 1600 px.
 
 ## Opening it
 

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Only for the one-time model downloads. Nothing you select is sent anywhere. -->
+    <!-- For the one-time model downloads, and for Search, which sends only what you picked,
+         only when you tap Search, and only to the engine set in settings. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
