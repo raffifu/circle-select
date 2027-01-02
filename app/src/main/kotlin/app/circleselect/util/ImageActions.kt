@@ -64,14 +64,31 @@ object ImageActions {
         true
     }.getOrDefault(false)
 
-    fun webSearch(context: Context, query: String) {
-        val search = Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, query)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val ok = runCatching { context.startActivity(search) }.isSuccess
-        if (!ok) {
-            val url = "https://duckduckgo.com/?q=" + Uri.encode(query)
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        }
+    /** Opens [url] in the default browser. */
+    fun openInBrowser(context: Context, url: String): Boolean = runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    }.getOrDefault(false)
+
+    /** [bitmap] over white, for engines that read transparent pixels as black. */
+    fun onWhite(bitmap: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        c.drawColor(android.graphics.Color.WHITE)
+        c.drawBitmap(bitmap, 0f, 0f, null)
+        return out
+    }
+
+    /** JPEG at quality 90, longest side at most [maxSide], as plain base64. */
+    fun jpegBase64(bitmap: Bitmap, maxSide: Int): String {
+        val longest = maxOf(bitmap.width, bitmap.height)
+        val b = if (longest > maxSide) {
+            val s = maxSide.toFloat() / longest
+            Bitmap.createScaledBitmap(bitmap, maxOf(1, (bitmap.width * s).toInt()), maxOf(1, (bitmap.height * s).toInt()), true)
+        } else bitmap
+        val out = java.io.ByteArrayOutputStream()
+        b.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
     }
 
     /** Writes a new PNG and removes older ones, so the clipboard file stays until the next copy. */

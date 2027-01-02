@@ -1,6 +1,13 @@
 package app.circleselect.ui.overlay
 
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
+import android.graphics.Paint
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +63,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -72,6 +85,7 @@ import app.circleselect.engine.ModelState
 import app.circleselect.ui.theme.Overlay
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private enum class Phase { UP, MOVED }
@@ -98,6 +112,43 @@ fun OverlayScreen(vm: OverlayViewModel, onClose: () -> Unit) {
         val frame = liveFrame ?: vm.frame
         val cutState = vm.cut
         val selBoxes = vm.selectionBoxes()
+
+        // ---- the glow and the cutout animation ----
+        val corners = rememberScreenCorners()
+        val reduced = rememberReducedMotion()
+        val turn by rememberGlowTurn(reduced)
+        val scan by rememberScan(reduced)
+        val view = LocalView.current
+        val ready = cutState as? CutState.Ready
+        val trace = remember { Animatable(0f) }
+        val lift = remember { Animatable(0f) }
+        var revealStarted by remember { mutableStateOf(false) }
+        var scanSince by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(vm.showCutout) { if (vm.showCutout) scanSince = SystemClock.uptimeMillis() }
+        LaunchedEffect(vm.showCutout, ready?.cutout) {
+            revealStarted = false
+            trace.snapTo(0f)
+            lift.snapTo(0f)
+            if (!vm.showCutout || ready == null) return@LaunchedEffect
+            if (reduced) {
+                revealStarted = true
+                trace.snapTo(1f)
+                lift.snapTo(1f)
+                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                return@LaunchedEffect
+            }
+            // The scan shows for at least 0.4 s, even when the cutout was ready before the tap.
+            val wait = 400 - (SystemClock.uptimeMillis() - scanSince)
+            if (wait > 0) delay(wait)
+            revealStarted = true
+            trace.animateTo(1f, tween(500, easing = FastOutSlowInEasing))
+            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            lift.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
+        }
+        val revealing = vm.showCutout && ready != null && revealStarted
+        val scanning = vm.showCutout && !revealing
+        val edges = remember(ready, s) { ready?.let { outlinePaths(it.outline, it.cutout.bounds.left.toFloat(), it.cutout.bounds.top.toFloat(), s) }.orEmpty() }
+        val shadow = remember(ready) { ready?.bitmap?.extractAlpha() }
 
         Canvas(
             Modifier
@@ -180,16 +231,16 @@ fun OverlayScreen(vm: OverlayViewModel, onClose: () -> Unit) {
             if (image != null) {
                 drawImage(image, dstSize = IntSize((image.width * s).roundToInt(), (image.height * s).roundToInt()))
             }
-            val showCut = vm.showCutout && cutState is CutState.Ready
             when {
-                showCut -> {
-                    val c = (cutState as CutState.Ready)
-                    drawRect(Overlay.VeilDeep)
-                    drawCutout(c, s)
-                }
+                revealing -> drawReveal(ready!!, s, shadow, edges, trace.value, lift.value, turn)
                 frame != null -> {
                     drawVeilAround(frame, s)
-                    drawCorners(frame, s, if (cutState == CutState.Working && vm.showCutout) Overlay.Accent else Color.White)
+                    if (scanning) drawScanBand(frame, s, scan)
+                    drawGlowCorners(frame.left * s, frame.top * s, frame.right * s, frame.bottom * s, turn)
+                }
+                scanning && shot != null -> {
+                    drawRect(Overlay.Veil)
+                    drawScanBand(PxBox(0f, 0f, shot.width.toFloat(), shot.height.toFloat()), s, scan)
                 }
                 else -> {
                     if (vm.textMode) drawRect(Color(0x33000000))
@@ -200,7 +251,7 @@ fun OverlayScreen(vm: OverlayViewModel, onClose: () -> Unit) {
                     }
                 }
             }
-            if (!showCut) {
+            if (!revealing) {
                 selBoxes.forEach { b ->
                     drawRect(Overlay.Selection, topLeft = Offset(b.left * s, b.top * s), size = Size(b.width * s, b.height * s))
                 }
@@ -212,16 +263,9 @@ fun OverlayScreen(vm: OverlayViewModel, onClose: () -> Unit) {
                     drawCircle(Overlay.Handle, r, Offset(last.right * s, last.bottom * s + r))
                 }
             }
-            if (stroke.size > 1) {
-                val path = Path().apply {
-                    moveTo(stroke[0].x, stroke[0].y)
-                    for (i in 1 until stroke.size) lineTo(stroke[i].x, stroke[i].y)
-                }
-                drawPath(path, Overlay.Accent.copy(alpha = 0.35f), style = Stroke(14.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawPath(path, Color.White, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
-            if (frame == null && selBoxes.isEmpty() && !vm.showCutout && shot != null) {
-                drawRect(Overlay.Accent, style = Stroke(3.dp.toPx()))
+            if (stroke.size > 1) drawGlowStroke(stroke, turn)
+            if (frame == null && selBoxes.isEmpty() && !vm.showCutout && shot != null && !vm.blocked) {
+                drawScreenRing(corners, turn)
             }
         }
 
@@ -236,9 +280,9 @@ fun OverlayScreen(vm: OverlayViewModel, onClose: () -> Unit) {
                 if (top > 96.dp.toPx()) top - 64.dp.toPx() else bottom + 28.dp.toPx()
             }
             Pill(Modifier.offset { IntOffset(0, y.roundToInt()) }) {
+                PillButton(R.string.search, tonal = true, onClick = { vm.searchText() })
                 PillButton(if (vm.copied == Copied.TEXT) R.string.copied else R.string.copy, primary = true, onClick = vm::copyText)
                 PillButton(R.string.select_all, onClick = vm::selectAll)
-                PillButton(R.string.web_search, onClick = vm::searchText)
                 More(listOf(R.string.share to vm::shareText))
             }
         }
@@ -254,14 +298,21 @@ fun OverlayScreen(vm: OverlayViewModel, onClose: () -> Unit) {
                     else -> viewH - 170.dp.toPx()
                 }
             }
+            // Search sits above the frame, or under the bar when the frame reaches the top.
+            if (!scanning) {
+                val sy = with(density) { if (top > 120.dp.toPx()) top - 60.dp.toPx() else y + 60.dp.toPx() }
+                Pill(Modifier.offset { IntOffset(0, sy.roundToInt()) }) {
+                    PillButton(R.string.search, tonal = true, onClick = vm::searchImage)
+                }
+            }
             Pill(Modifier.offset { IntOffset(0, y.roundToInt()) }) {
                 when {
-                    vm.showCutout && cutState == CutState.Working -> {
-                        CircularProgressIndicator(Modifier.padding(start = 14.dp).size(20.dp), color = Overlay.Accent, strokeWidth = 3.dp)
-                        Text(stringResource(R.string.removing_background), color = Overlay.OnBar, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 10.dp))
+                    scanning -> {
+                        CircularProgressIndicator(Modifier.padding(start = 14.dp).size(20.dp), color = Glow.Violet, strokeWidth = 3.dp)
+                        Text(stringResource(if (cutState is CutState.Ready) R.string.cutting_out else R.string.finding_object), color = Overlay.OnBar, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 10.dp))
                         PillButton(R.string.cancel, onClick = vm::cancelCut)
                     }
-                    vm.showCutout && cutState is CutState.Ready -> {
+                    revealing -> {
                         PillButton(if (vm.copied == Copied.CUTOUT) R.string.copied else R.string.copy_cutout, primary = true, onClick = vm::copyCutout)
                         PillButton(R.string.show_original, tonal = true, onClick = vm::showOriginal)
                         More(listOf(R.string.share to vm::shareImage, R.string.save to vm::saveImage))
@@ -276,14 +327,19 @@ fun OverlayScreen(vm: OverlayViewModel, onClose: () -> Unit) {
         } else if (frame == null && vm.showCutout) {
             // A tapped object: the cutout has no frame, so its bar sits near the bottom.
             val y = with(density) { constraints.maxHeight - 170.dp.toPx() }
+            if (revealing) {
+                Pill(Modifier.offset { IntOffset(0, (y - with(density) { 60.dp.toPx() }).roundToInt()) }) {
+                    PillButton(R.string.search, tonal = true, onClick = vm::searchImage)
+                }
+            }
             Pill(Modifier.offset { IntOffset(0, y.roundToInt()) }) {
-                if (cutState is CutState.Ready) {
+                if (revealing) {
                     PillButton(if (vm.copied == Copied.CUTOUT) R.string.copied else R.string.copy_cutout, primary = true, onClick = vm::copyCutout)
                     PillButton(R.string.show_original, tonal = true, onClick = vm::showOriginal)
                     More(listOf(R.string.share to vm::shareImage, R.string.save to vm::saveImage))
                 } else {
-                    CircularProgressIndicator(Modifier.padding(start = 14.dp).size(20.dp), color = Overlay.Accent, strokeWidth = 3.dp)
-                    Text(stringResource(R.string.removing_background), color = Overlay.OnBar, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 10.dp))
+                    CircularProgressIndicator(Modifier.padding(start = 14.dp).size(20.dp), color = Glow.Violet, strokeWidth = 3.dp)
+                    Text(stringResource(if (cutState is CutState.Ready) R.string.cutting_out else R.string.finding_object), color = Overlay.OnBar, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 10.dp))
                     PillButton(R.string.cancel, onClick = vm::cancelCut)
                 }
             }
@@ -319,6 +375,8 @@ fun OverlayScreen(vm: OverlayViewModel, onClose: () -> Unit) {
         }
 
         vm.sheet?.let { sh -> ModelSheet(vm, sh) }
+        vm.search?.let { SearchSheet(vm, it) }
+        vm.askImage?.let { ImageSearchAsk(it, onSearch = vm::confirmImage, onCancel = vm::cancelImage) }
     }
 }
 
@@ -375,29 +433,36 @@ private fun DrawScope.drawVeilAround(f: PxBox, s: Float) {
     drawRect(Overlay.Veil, Offset(r, t), Size(size.width - r, b - t))
 }
 
-private fun DrawScope.drawCorners(f: PxBox, s: Float, color: Color) {
-    val len = 28.dp.toPx()
-    val w = 4.dp.toPx()
-    val l = f.left * s; val t = f.top * s; val r = f.right * s; val b = f.bottom * s
-    val st = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    fun corner(x: Float, y: Float, dx: Float, dy: Float) {
-        val p = Path().apply { moveTo(x + dx * len, y); lineTo(x, y); lineTo(x, y + dy * len) }
-        drawPath(p, color, style = st)
+/**
+ * The cutout coming out of the screen: its edge is traced in glowing colour ([trace],
+ * 0 to 1), then it lifts a little off the dimmed screen with a soft shadow ([lift]).
+ */
+private fun DrawScope.drawReveal(
+    c: CutState.Ready, s: Float, shadow: Bitmap?, edges: List<android.graphics.Path>,
+    trace: Float, lift: Float, turn: Float,
+) {
+    drawRect(lerp(Overlay.Veil, Overlay.VeilDeep, lift))
+    val b = c.cutout.bounds
+    val l = b.left * s; val t = b.top * s; val r = b.right * s; val bt = b.bottom * s
+    val pivot = Offset((l + r) / 2, (t + bt) / 2)
+    val dst = android.graphics.RectF(l, t, r, bt)
+    withTransform({
+        translate(0f, -6.dp.toPx() * lift)
+        scale(1f + 0.04f * lift, 1f + 0.04f * lift, pivot)
+    }) {
+        drawIntoCanvas { cv ->
+            if (shadow != null && lift > 0f) {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.BLACK
+                    alpha = (120 * lift).toInt()
+                    maskFilter = BlurMaskFilter(12.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
+                }
+                cv.nativeCanvas.drawBitmap(shadow, null, android.graphics.RectF(l, t + 10.dp.toPx(), r, bt + 10.dp.toPx()), p)
+            }
+            cv.nativeCanvas.drawBitmap(c.bitmap, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        drawTracedEdge(edges, trace, turn, alpha = 1f - 0.45f * lift)
     }
-    corner(l, t, 1f, 1f); corner(r, t, -1f, 1f); corner(l, b, 1f, -1f); corner(r, b, -1f, -1f)
-}
-
-private fun DrawScope.drawCutout(c: CutState.Ready, s: Float) {
-    val img = c.bitmap.asImageBitmap()
-    val x = (c.cutout.bounds.left * s).roundToInt()
-    val y = (c.cutout.bounds.top * s).roundToInt()
-    val size = IntSize((c.cutout.bounds.width * s).roundToInt().coerceAtLeast(1), (c.cutout.bounds.height * s).roundToInt().coerceAtLeast(1))
-    // A thin white outline, then the object on top.
-    val d = 2.dp.toPx().roundToInt().coerceAtLeast(1)
-    for ((dx, dy) in listOf(-d to 0, d to 0, 0 to -d, 0 to d, -d to -d, d to d, -d to d, d to -d)) {
-        drawImage(img, dstOffset = IntOffset(x + dx, y + dy), dstSize = size, colorFilter = ColorFilter.tint(Color.White, BlendMode.SrcIn))
-    }
-    drawImage(img, dstOffset = IntOffset(x, y), dstSize = size)
 }
 
 // ---- controls ----

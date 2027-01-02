@@ -3,6 +3,7 @@ package app.circleselect
 import android.app.Application
 import app.circleselect.engine.Engines
 import app.circleselect.engine.ModelManager
+import app.circleselect.search.SearchPrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,6 +15,7 @@ class CircleSelectApp : Application() {
         private set
     lateinit var engines: Engines
         private set
+    val search by lazy { SearchPrefs(this) }
 
     override fun onCreate() {
         super.onCreate()
