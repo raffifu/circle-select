@@ -446,8 +446,9 @@ private fun DrawScope.drawReveal(
     val l = b.left * s; val t = b.top * s; val r = b.right * s; val bt = b.bottom * s
     val pivot = Offset((l + r) / 2, (t + bt) / 2)
     val dst = android.graphics.RectF(l, t, r, bt)
+    val rise = 6.dp.toPx() * lift
     withTransform({
-        translate(0f, -6.dp.toPx() * lift)
+        translate(0f, -rise)
         scale(1f + 0.04f * lift, 1f + 0.04f * lift, pivot)
     }) {
         drawIntoCanvas { cv ->
